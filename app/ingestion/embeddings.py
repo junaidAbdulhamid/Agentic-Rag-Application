@@ -32,3 +32,11 @@ def generate_embeddings(
     vectors = embedding_model.embed_documents(texts)
 
     return vectors
+
+def generate_query_embedding(
+
+    query: str
+
+) -> list[float]:
+
+    return embedding_model.embed_query(query)

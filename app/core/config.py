@@ -18,6 +18,10 @@ class Settings(BaseSettings):
 
     CHUNK_OVERLAP: int = 200
 
+    LLM_MODEL: str = "gpt-4.1-mini"
+
+    TOP_K: int = 5
+
     model_config = SettingsConfigDict(
 
         env_file=".env",
