@@ -1,3 +1,5 @@
+from typing import Optional
+
 from pydantic import BaseModel, Field
 
 class QueryRequest(BaseModel):
@@ -20,7 +22,17 @@ class Source(BaseModel):
 
     page_number: int
 
-    similarity: float
+    # Retrieval scores. similarity / keyword_score are None when the chunk
+    # was found by only one retriever. These are ranking signals, not
+    # calibrated confidence values.
+
+    similarity: Optional[float] = None
+
+    keyword_score: Optional[float] = None
+
+    rrf_score: Optional[float] = None
+
+    rerank_score: Optional[float] = None
 
 class QueryResponse(BaseModel):
 

@@ -1,5 +1,6 @@
 from functools import lru_cache
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
@@ -20,7 +21,32 @@ class Settings(BaseSettings):
 
     LLM_MODEL: str = "gpt-4.1-mini"
 
+    # Baseline semantic-only retrieval limit (kept for evaluations).
     TOP_K: int = 5
+
+    # ---- Module 2.1: hybrid retrieval ----
+
+    # Stage 1: candidates from pgvector cosine search.
+    SEMANTIC_TOP_K: int = Field(default=20, gt=0)
+
+    # Stage 2: candidates from PostgreSQL full-text search.
+    KEYWORD_TOP_K: int = Field(default=20, gt=0)
+
+    # Stage 3: candidates kept after Reciprocal Rank Fusion.
+    FUSION_TOP_K: int = Field(default=15, gt=0)
+
+    # Stage 4: final chunks kept after cross-encoder reranking.
+    RERANK_TOP_K: int = Field(default=5, gt=0)
+
+    # RRF smoothing constant: score = sum(1 / (RRF_K + rank)).
+    RRF_K: int = Field(default=60, gt=0)
+
+    RERANKER_MODEL: str = "cross-encoder/ms-marco-MiniLM-L6-v2"
+
+    RERANKER_BATCH_SIZE: int = Field(default=16, gt=0)
+
+    # Max tokens per (question, chunk) pair; longer pairs are truncated.
+    RERANKER_MAX_LENGTH: int = Field(default=512, gt=0)
 
     model_config = SettingsConfigDict(
 

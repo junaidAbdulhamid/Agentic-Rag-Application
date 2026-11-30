@@ -1,12 +1,8 @@
 from sqlalchemy.orm import Session
 
-from app.core.config import get_settings
-
-from app.retrieval.vector_search import retrieve_documents
+from app.retrieval.hybrid_search import hybrid_search
 
 from app.generation.llm import generate_answer
-
-settings = get_settings()
 
 def run_rag_pipeline(
 
@@ -17,14 +13,15 @@ def run_rag_pipeline(
 ) -> dict:
 
     # Step 1: Retrieve relevant documents
+    # (semantic + keyword -> RRF -> cross-encoder rerank).
+    # The semantic-only baseline remains available as
+    # app.retrieval.vector_search.retrieve_documents for evaluations.
 
-    documents = retrieve_documents(
+    documents = hybrid_search(
 
         query=question,
 
-        db=db,
-
-        top_k=settings.TOP_K
+        db=db
 
     )
 
@@ -86,7 +83,14 @@ def run_rag_pipeline(
 
             "page_number": document["page_number"],
 
-            "similarity": document["similarity"]
+            # None when the chunk came from only one retriever
+            "similarity": document.get("similarity"),
+
+            "keyword_score": document.get("keyword_score"),
+
+            "rrf_score": document.get("rrf_score"),
+
+            "rerank_score": document.get("rerank_score")
 
         })
 

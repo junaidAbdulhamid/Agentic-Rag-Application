@@ -1,0 +1,22 @@
+# Runtime — Python 3.9 compatible (verified on 3.9.6, macOS arm64)
+fastapi
+uvicorn[standard]
+python-multipart>=0.0.20      # required by FastAPI for UploadFile
+sqlalchemy>=2.0,<2.1
+psycopg[binary]>=3.2,<3.3
+pgvector>=0.4,<0.5
+pydantic-settings>=2.11,<3
+python-dotenv
+pypdf>=6.0,<7
+langchain-core>=0.3,<0.4
+langchain-openai>=0.3,<0.4
+langchain-text-splitters>=0.3,<0.4
+
+# Module 2.1 — local cross-encoder reranking.
+# 5.1.x is the newest line resolved for Python 3.9; it pulls torch 2.8
+# (the last torch release supporting 3.9) and transformers 4.57.
+sentence-transformers>=5.1,<5.2
+
+# Dev / test
+pytest>=8.0
+httpx>=0.27                   # FastAPI TestClient
