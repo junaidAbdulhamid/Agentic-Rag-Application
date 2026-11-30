@@ -19,3 +19,64 @@ if "DATABASE_URL" not in os.environ and not (ROOT / ".env").exists():
 
 # Settings resolve paths relative to the working directory.
 os.chdir(ROOT)
+
+
+# ---------------------------------------------------------------------------
+# PostgreSQL integration fixtures (shared by keyword-search and ingestion
+# tests). They use a dedicated test database, never the application DB.
+# ---------------------------------------------------------------------------
+
+import pytest  # noqa: E402
+from sqlalchemy import create_engine, text  # noqa: E402
+from sqlalchemy.engine import make_url  # noqa: E402
+from sqlalchemy.orm import sessionmaker  # noqa: E402
+
+
+def _test_url():
+    from app.core.config import get_settings
+
+    if os.environ.get("TEST_DATABASE_URL"):
+        return make_url(os.environ["TEST_DATABASE_URL"])
+    return make_url(get_settings().DATABASE_URL).set(database="ragdb_test")
+
+
+@pytest.fixture(scope="session")
+def engine():
+    from app.core.config import get_settings
+    from app.db.models import Base
+
+    url = _test_url()
+    if url.database == make_url(get_settings().DATABASE_URL).database:
+        pytest.fail("Test database must differ from the application database.")
+
+    admin_url = url.set(database="postgres")
+    try:
+        admin = create_engine(admin_url, isolation_level="AUTOCOMMIT")
+        with admin.connect() as conn:
+            exists = conn.execute(
+                text("SELECT 1 FROM pg_database WHERE datname = :n"),
+                {"n": url.database}
+            ).scalar()
+            if not exists:
+                conn.execute(text(f'CREATE DATABASE "{url.database}"'))
+        admin.dispose()
+    except Exception as error:  # pragma: no cover - environment dependent
+        pytest.skip(f"PostgreSQL unavailable for integration tests: {error}")
+
+    test_engine = create_engine(url)
+    with test_engine.begin() as conn:
+        conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+    Base.metadata.create_all(test_engine)
+    yield test_engine
+    test_engine.dispose()
+
+
+@pytest.fixture
+def db(engine):
+    with engine.begin() as conn:
+        conn.execute(text(
+            "TRUNCATE document_chunks, documents RESTART IDENTITY CASCADE"
+        ))
+    session = sessionmaker(bind=engine)()
+    yield session
+    session.close()

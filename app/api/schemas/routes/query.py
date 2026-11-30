@@ -8,7 +8,11 @@ from app.db.session import get_db
 
 from app.api.schemas.query import QueryRequest, QueryResponse
 
+from app.core.config import get_settings
+
 from app.generation.pipeline import run_rag_pipeline
+
+from app.agents.graph import run_agentic_rag
 
 logger = logging.getLogger(__name__)
 
@@ -44,15 +48,20 @@ def query_documents(
 
     try:
 
-        return run_rag_pipeline(
+        # RAG_MODE=agentic (default): LangGraph retrieve -> evaluate ->
+        # generate | abstain. RAG_MODE=baseline: deterministic pipeline,
+        # kept for evaluation comparisons.
 
-            question=question,
+        if get_settings().RAG_MODE == "baseline":
 
-            db=db
+            return run_rag_pipeline(question=question, db=db)
 
-        )
+        return run_agentic_rag(question=question, db=db)
 
     except Exception:
+
+        # Operational failures (retrieval, evaluator, generation) surface
+        # as 500. Abstention is a normal 200 response, never an error.
 
         logger.exception("RAG pipeline failed")
 

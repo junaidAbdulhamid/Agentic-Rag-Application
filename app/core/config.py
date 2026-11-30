@@ -1,4 +1,5 @@
 from functools import lru_cache
+from typing import Literal, Optional
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -47,6 +48,16 @@ class Settings(BaseSettings):
 
     # Max tokens per (question, chunk) pair; longer pairs are truncated.
     RERANKER_MAX_LENGTH: int = Field(default=512, gt=0)
+
+    # ---- Module 2.2: agentic orchestration ----
+
+    # "agentic": LangGraph retrieve -> evaluate -> generate | abstain
+    # "baseline": deterministic hybrid RAG (run_rag_pipeline), kept for
+    #             evaluation comparisons.
+    RAG_MODE: Literal["agentic", "baseline"] = "agentic"
+
+    # Model for the context-sufficiency evaluator. None -> LLM_MODEL.
+    EVALUATOR_MODEL: Optional[str] = None
 
     model_config = SettingsConfigDict(
 

@@ -7,63 +7,16 @@ touched. Override with TEST_DATABASE_URL.
 
 The whole module is skipped, with the reason shown, if PostgreSQL is
 unreachable.
+
+The `engine` and `db` fixtures live in tests/conftest.py.
 """
 
-import os
-
 import pytest
-from sqlalchemy import create_engine, text
-from sqlalchemy.engine import make_url
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy import text
 
 from app.core.config import get_settings
-from app.db.models import Base, Document, DocumentChunk
+from app.db.models import Document, DocumentChunk
 from app.retrieval.keyword_search import keyword_search
-
-
-def _test_url():
-    if os.environ.get("TEST_DATABASE_URL"):
-        return make_url(os.environ["TEST_DATABASE_URL"])
-    return make_url(get_settings().DATABASE_URL).set(database="ragdb_test")
-
-
-@pytest.fixture(scope="module")
-def engine():
-    url = _test_url()
-    if url.database == make_url(get_settings().DATABASE_URL).database:
-        pytest.fail("Test database must differ from the application database.")
-
-    admin_url = url.set(database="postgres")
-    try:
-        admin = create_engine(admin_url, isolation_level="AUTOCOMMIT")
-        with admin.connect() as conn:
-            exists = conn.execute(
-                text("SELECT 1 FROM pg_database WHERE datname = :n"),
-                {"n": url.database}
-            ).scalar()
-            if not exists:
-                conn.execute(text(f'CREATE DATABASE "{url.database}"'))
-        admin.dispose()
-    except Exception as error:  # pragma: no cover - environment dependent
-        pytest.skip(f"PostgreSQL unavailable for integration tests: {error}")
-
-    test_engine = create_engine(url)
-    with test_engine.begin() as conn:
-        conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
-    Base.metadata.create_all(test_engine)
-    yield test_engine
-    test_engine.dispose()
-
-
-@pytest.fixture
-def db(engine):
-    with engine.begin() as conn:
-        conn.execute(text(
-            "TRUNCATE document_chunks, documents RESTART IDENTITY CASCADE"
-        ))
-    session = sessionmaker(bind=engine)()
-    yield session
-    session.close()
 
 
 DIM = get_settings().EMBEDDING_DIMENSIONS

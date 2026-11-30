@@ -32,6 +32,12 @@ HYBRID_RESULTS = [
 
 @pytest.fixture
 def client(monkeypatch):
+    # These tests cover the baseline (deterministic) pipeline.
+    from types import SimpleNamespace
+    from app.api.schemas.routes import query as query_route
+    monkeypatch.setattr(query_route, "get_settings",
+                        lambda: SimpleNamespace(RAG_MODE="baseline"))
+
     captured = {}
 
     def fake_hybrid_search(query, db):

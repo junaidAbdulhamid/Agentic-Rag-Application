@@ -1,8 +1,16 @@
+"""Baseline (deterministic) hybrid RAG pipeline.
+
+Kept alongside the agentic LangGraph workflow (app/agents/graph.py) so the
+two can be compared in evaluations. Select it with RAG_MODE=baseline.
+"""
+
 from sqlalchemy.orm import Session
 
 from app.retrieval.hybrid_search import hybrid_search
 
 from app.generation.llm import generate_answer
+
+from app.generation.context import format_context, format_sources
 
 def run_rag_pipeline(
 
@@ -39,23 +47,7 @@ def run_rag_pipeline(
 
     # Step 3: Construct context
 
-    context_parts = []
-
-    for index, document in enumerate(documents, start=1):
-
-        context_parts.append(
-
-            f"[Source {index}]\n"
-
-            f"Document: {document['filename']}\n"
-
-            f"Page: {document['page_number']}\n"
-
-            f"Content: {document['content']}"
-
-        )
-
-    context = "\n\n".join(context_parts)
+    context = format_context(documents)
 
     # Step 4: Generate answer
 
@@ -67,32 +59,9 @@ def run_rag_pipeline(
 
     )
 
-    # Step 5: Format sources
+    # Step 5: Format sources (source_id matches the [Source n] labels)
 
-    sources = []
-
-    for index, document in enumerate(documents, start=1):
-
-        sources.append({
-
-            "source_id": index,
-
-            "chunk_id": document["chunk_id"],
-
-            "filename": document["filename"],
-
-            "page_number": document["page_number"],
-
-            # None when the chunk came from only one retriever
-            "similarity": document.get("similarity"),
-
-            "keyword_score": document.get("keyword_score"),
-
-            "rrf_score": document.get("rrf_score"),
-
-            "rerank_score": document.get("rerank_score")
-
-        })
+    sources = format_sources(documents)
 
     # Step 6: Return result
 
