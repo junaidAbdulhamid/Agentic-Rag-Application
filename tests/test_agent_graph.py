@@ -1,121 +1,146 @@
 """Integration tests that execute the real compiled LangGraph workflow.
 
-Only the external dependencies used *inside* nodes are faked
-(hybrid_search, the evaluation chain, generate_answer). Graph wiring,
-routing, state merging, and runtime-context injection are real.
+Paths A–F from the Module 2.3 spec, plus state, isolation, and failure
+properties. See tests/agent_harness.py for what is faked.
 """
 
 import pytest
 
 from app.agents import graph as agent_graph
 from app.agents import nodes
-from app.agents.nodes import ABSTENTION_MESSAGE, ContextEvaluation
-from app.agents.state import AgentContext, initial_state
+from app.agents.citation_validator import CitationEvaluation
+from app.agents.nodes import ABSTENTION_MESSAGE, GROUNDING_FAILURE_MESSAGE
+from app.generation.prompts import NO_ANSWER_TOKEN
+from tests.agent_harness import Harness, doc
+
+PATH_A = ["retrieve", "evaluate", "generate", "validate"]
+PATH_B = ["retrieve", "evaluate", "rewrite", "retrieve", "evaluate",
+          "generate", "validate"]
+PATH_C = ["retrieve", "evaluate", "rewrite", "retrieve", "evaluate",
+          "rewrite", "retrieve", "evaluate", "abstain"]
+PATH_D = ["retrieve", "evaluate", "rewrite", "abstain"]
+PATH_E_F = ["retrieve", "evaluate", "generate", "validate", "abstain"]
 
 
-def doc(chunk_id):
-    return {"chunk_id": chunk_id, "document_id": 1, "filename": "f.pdf",
-            "content": f"content {chunk_id}", "page_number": chunk_id,
-            "similarity": 0.8, "keyword_score": None,
-            "rrf_score": 0.02, "rerank_score": 5.0}
+def test_path_a_first_retrieval_succeeds(monkeypatch):
+    h = Harness(monkeypatch, sufficient=[True],
+                answer="KD transfers knowledge [Source 1].")
+    state = h.invoke("What is KD?")
+    assert h.trace == PATH_A
+    assert state["answer"] == "KD transfers knowledge [Source 1]."
+    assert state["citations_valid"] is True
+    assert [s["source_id"] for s in state["sources"]] == [1]  # cited only
+    assert h.calls["retrieve"] == ["What is KD?"]
 
 
-class Harness:
-    """Fakes external calls and records the order in which nodes ran."""
-
-    def __init__(self, monkeypatch, documents, sufficient=True):
-        self.trace = []
-        self.dbs_seen = []
-        self.documents = documents
-        self.sufficient = sufficient
-        self.evaluator_calls = 0
-
-        harness = self
-
-        class FakeChain:
-            def invoke(self, inputs):
-                harness.trace.append("evaluate_llm")
-                harness.evaluator_calls += 1
-                return {"raw": None, "parsing_error": None,
-                        "parsed": ContextEvaluation(
-                            sufficient=harness.sufficient, reason="test")}
-
-        def fake_hybrid_search(query, db):
-            harness.trace.append("retrieve")
-            harness.dbs_seen.append(db)
-            return harness.documents
-
-        def fake_generate_answer(question, context):
-            harness.trace.append("generate")
-            return f"answer to {question}"
-
-        original_abstain = nodes.abstain_node
-
-        def traced_abstain(state, run_id="-"):
-            harness.trace.append("abstain")
-            return original_abstain(state, run_id=run_id)
-
-        monkeypatch.setattr(nodes, "hybrid_search", fake_hybrid_search)
-        monkeypatch.setattr(nodes, "get_evaluation_chain", lambda: FakeChain())
-        monkeypatch.setattr(nodes, "generate_answer", fake_generate_answer)
-        monkeypatch.setattr(nodes, "abstain_node", traced_abstain)
+def test_path_b_success_after_rewrite(monkeypatch):
+    h = Harness(monkeypatch, sufficient=[False, True])
+    state = h.invoke("How do companies make massive AI models smaller?")
+    assert h.trace == PATH_B
+    assert h.calls["retrieve"] == [
+        "How do companies make massive AI models smaller?", "rewrite 1"]
+    assert state["previous_queries"] == h.calls["retrieve"]
+    assert state["retry_count"] == 1
+    assert state["citations_valid"] is True
 
 
-def invoke(question="q", db="db"):
-    return agent_graph.get_agent_graph().invoke(
-        initial_state(question),
-        context=AgentContext(db=db, run_id="test")
-    )
-
-
-def test_sufficient_path(monkeypatch):
-    h = Harness(monkeypatch, [doc(1), doc(2)], sufficient=True)
-    state = invoke("What is KD?")
-    assert h.trace == ["retrieve", "evaluate_llm", "generate"]
-    assert state["answer"] == "answer to What is KD?"
-    assert [s["source_id"] for s in state["sources"]] == [1, 2]
-
-
-def test_insufficient_path(monkeypatch):
-    h = Harness(monkeypatch, [doc(1)], sufficient=False)
-    state = invoke()
-    assert h.trace == ["retrieve", "evaluate_llm", "abstain"]
-    assert "generate" not in h.trace
+def test_path_c_all_attempts_fail(monkeypatch):
+    h = Harness(monkeypatch, sufficient=[False], max_retries=2)
+    state = h.invoke("Apple earnings?")
+    assert h.trace == PATH_C
+    assert len(h.calls["retrieve"]) == 3          # MAX_RETRIEVAL_RETRIES + 1
+    assert state["retry_count"] == 2
     assert state["answer"] == ABSTENTION_MESSAGE
+    assert state["sources"] == []
+    assert h.calls["generate"] == []              # never generated
+
+
+def test_path_d_duplicate_rewrite(monkeypatch):
+    h = Harness(monkeypatch, sufficient=[False],
+                rewrites=["  ORIGINAL   question "])
+    state = h.invoke("original question")
+    assert h.trace == PATH_D
+    assert state["rewrite_exhausted"] is True
+    assert state["retry_count"] == 0              # rejected: not counted
+    assert len(h.calls["retrieve"]) == 1
+    assert state["answer"] == ABSTENTION_MESSAGE
+
+
+def test_path_e_structural_citation_failure(monkeypatch):
+    h = Harness(monkeypatch,
+                answer="Knowledge distillation reduces complexity [Source 99].")
+    state = h.invoke()
+    assert h.trace == PATH_E_F
+    assert h.calls["grounding"] == []             # semantic check skipped
+    assert state["citation_errors"] == ["Source 99 does not exist."]
+    assert state["answer"] == GROUNDING_FAILURE_MESSAGE
     assert state["sources"] == []
 
 
-def test_empty_retrieval_skips_evaluator_and_abstains(monkeypatch):
-    h = Harness(monkeypatch, [], sufficient=True)
-    state = invoke()
-    assert h.trace == ["retrieve", "abstain"]
-    assert h.evaluator_calls == 0
-    assert state["evaluation_reason"] == "No documents retrieved."
+def test_path_f_semantic_citation_failure(monkeypatch):
+    h = Harness(monkeypatch,
+                answer="KD reduces inference costs by exactly 90% [Source 1].",
+                grounding=CitationEvaluation(
+                    valid=False,
+                    unsupported_claims=["'exactly 90%' is not supported"]))
+    state = h.invoke()
+    assert h.trace == PATH_E_F
+    assert len(h.calls["grounding"]) == 1
+    assert state["answer"] == GROUNDING_FAILURE_MESSAGE
+    assert "90%" not in state["answer"]
+    assert state["sources"] == []
+
+
+def test_generation_level_abstention_terminates(monkeypatch):
+    h = Harness(monkeypatch, answer=NO_ANSWER_TOKEN)
+    state = h.invoke()
+    assert h.trace == PATH_E_F
+    assert state["generation_abstained"] is True
     assert state["answer"] == ABSTENTION_MESSAGE
+    assert h.calls["grounding"] == []
 
 
-def test_state_is_carried_between_nodes(monkeypatch):
-    docs = [doc(7)]
-    Harness(monkeypatch, docs, sufficient=True)
-    state = invoke("original question")
-    assert state["question"] == "original question"  # preserved
-    assert state["retrieved_documents"] == docs
-    assert state["context_sufficient"] is True
-    assert state["evaluation_reason"] == "test"
-    assert state["sources"][0]["chunk_id"] == 7
+def test_original_question_is_used_for_judgment_and_generation(monkeypatch):
+    h = Harness(monkeypatch, sufficient=[False, False, True])
+    state = h.invoke("THE ORIGINAL QUESTION")
+    assert state["question"] == "THE ORIGINAL QUESTION"
+    assert state["search_query"] == "rewrite 2"   # only search_query changed
+    assert h.calls["retrieve"] == ["THE ORIGINAL QUESTION", "rewrite 1",
+                                   "rewrite 2"]
+    assert all(c["question"] == "THE ORIGINAL QUESTION"
+               for c in h.calls["evaluate"] + h.calls["generate"]
+               + h.calls["rewrite"] + h.calls["grounding"])
+
+
+def test_rewriter_receives_feedback_and_history(monkeypatch):
+    h = Harness(monkeypatch, sufficient=[False, False, True])
+    h.invoke("Q")
+    assert h.calls["rewrite"] == [
+        {"question": "Q", "search_query": "Q", "evaluation_reason": "reason 1",
+         "previous_queries": ["Q"]},
+        {"question": "Q", "search_query": "rewrite 1",
+         "evaluation_reason": "reason 2",
+         "previous_queries": ["Q", "rewrite 1"]},
+    ]
+
+
+def test_empty_corpus_skips_evaluator_and_rewriter(monkeypatch):
+    h = Harness(monkeypatch, documents=[])
+    state = h.invoke()
+    assert h.trace == ["retrieve", "evaluate", "abstain"]
+    assert h.llm_calls == 0
+    assert state["evaluation_reason"] == "No documents retrieved."
 
 
 def test_invocations_do_not_share_state_or_dependencies(monkeypatch):
-    h = Harness(monkeypatch, [doc(1)], sufficient=True)
-    first = invoke("first", db="db-A")
-
-    h.documents, h.sufficient = [], True
-    second = invoke("second", db="db-B")
-
-    assert h.dbs_seen == ["db-A", "db-B"]
-    assert first["question"] == "first" and second["question"] == "second"
-    assert second["retrieved_documents"] == []
-    assert second["sources"] == [] and first["sources"] != []
+    h = Harness(monkeypatch, sufficient=[False, True])
+    first = h.invoke("first", db="db-A")
+    h.sufficient, h.trace = [True], []
+    second = h.invoke("second", db="db-B")
+    assert set(h.dbs_seen[:2]) == {"db-A"} and h.dbs_seen[2:] == ["db-B"]
+    assert first["previous_queries"] == ["first", "rewrite 1"]
+    assert second["previous_queries"] == ["second"]
+    assert second["retry_count"] == 0
 
 
 def test_compiled_graph_is_reused_and_holds_no_session():
@@ -124,9 +149,10 @@ def test_compiled_graph_is_reused_and_holds_no_session():
     assert not hasattr(graph, "db")
 
 
-@pytest.mark.parametrize("stage", ["retrieve", "evaluate", "generate"])
-def test_failures_propagate(monkeypatch, stage):
-    h = Harness(monkeypatch, [doc(1)], sufficient=True)
+@pytest.mark.parametrize("stage", ["retrieve", "evaluate", "rewrite",
+                                   "generate", "grounding"])
+def test_operational_failures_propagate(monkeypatch, stage):
+    h = Harness(monkeypatch, sufficient=[False, True])
 
     def boom(*args, **kwargs):
         raise RuntimeError(f"{stage} failed")
@@ -134,45 +160,55 @@ def test_failures_propagate(monkeypatch, stage):
     if stage == "retrieve":
         monkeypatch.setattr(nodes, "hybrid_search", boom)
     elif stage == "evaluate":
-        class Broken:
-            invoke = staticmethod(boom)
-        monkeypatch.setattr(nodes, "get_evaluation_chain", lambda: Broken())
-    else:
+        monkeypatch.setattr(nodes, "get_evaluation_chain",
+                            lambda: type("B", (), {"invoke": staticmethod(boom)})())
+    elif stage == "rewrite":
+        monkeypatch.setattr(nodes, "rewrite_query", boom)
+    elif stage == "generate":
         monkeypatch.setattr(nodes, "generate_answer", boom)
+    else:
+        monkeypatch.setattr(nodes, "validate_grounding", boom)
 
     with pytest.raises(RuntimeError, match=f"{stage} failed"):
-        invoke()
+        h.invoke()
     assert "abstain" not in h.trace  # failure is never an abstention
 
 
 def test_graph_structure():
     g = agent_graph.get_agent_graph().get_graph()
-    assert set(g.nodes) == {"__start__", "retrieve", "evaluate",
-                            "generate", "abstain", "__end__"}
+    assert set(g.nodes) == {"__start__", "retrieve", "evaluate", "rewrite",
+                            "generate", "validate", "abstain", "__end__"}
     edges = {(e.source, e.target, e.conditional) for e in g.edges}
     assert edges == {
         ("__start__", "retrieve", False),
         ("retrieve", "evaluate", False),
         ("evaluate", "generate", True),
+        ("evaluate", "rewrite", True),
         ("evaluate", "abstain", True),
-        ("generate", "__end__", False),
+        ("rewrite", "retrieve", True),
+        ("rewrite", "abstain", True),
+        ("generate", "validate", False),
+        ("validate", "__end__", True),
+        ("validate", "abstain", True),
         ("abstain", "__end__", False),
     }
 
 
 def test_run_agentic_rag_returns_public_fields_only(monkeypatch):
-    Harness(monkeypatch, [doc(1)], sufficient=True)
+    Harness(monkeypatch)
     result = agent_graph.run_agentic_rag("q", db="db")
     assert set(result) == {"answer", "sources"}
 
 
-def test_run_agentic_rag_logs_outcome_without_question(monkeypatch, caplog):
-    Harness(monkeypatch, [doc(1)], sufficient=False)
+def test_run_agentic_rag_logs_outcome_without_sensitive_text(monkeypatch,
+                                                             caplog):
+    Harness(monkeypatch, sufficient=[False], rewrites=["secret-rewrite",
+                                                       "other"])
     secret = "my-sensitive-question"
     with caplog.at_level("INFO"):
         agent_graph.run_agentic_rag(secret, db="db")
-    messages = [r.getMessage() for r in caplog.records]
-    assert any("outcome=abstained" in m for m in messages)
-    assert any("node=abstain cause=evaluator_insufficient" in m
-               for m in messages)
-    assert all(secret not in m for m in messages)
+    messages = " ".join(r.getMessage() for r in caplog.records)
+    assert "outcome=abstained" in messages
+    assert "cause=retries_exhausted" in messages
+    assert "retrievals=3" in messages
+    assert secret not in messages and "secret-rewrite" not in messages

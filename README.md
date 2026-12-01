@@ -1,44 +1,78 @@
 # Agentic-Rag-Application
 Full stack production level Agetnic rag application, lang graph for orchestration, fast api, postgreSQL, etc.
 
-## Query orchestration (Module 2.2: LangGraph agentic RAG)
+## Query orchestration (Modules 2.2–2.3: self-correcting agentic RAG)
 
 `POST /query` runs a LangGraph workflow by default (`RAG_MODE=agentic`):
 
 ```
-POST /query → validate → run_agentic_rag()            app/agents/graph.py
-   │   initial_state(question)  +  context=AgentContext(db, run_id)
+POST /query → validate → run_agentic_rag()                    app/agents/graph.py
+   │  initial_state(question) + context=AgentContext(db, run_id) + recursion_limit
    ▼
- START → retrieve ──► evaluate ──┬─ sufficient=True ─► generate ─► END
-         │            │          └─ otherwise ───────► abstain ──► END
-         │            │
-         │            └─ CONTEXT_EVALUATION_PROMPT | llm.with_structured_output(ContextEvaluation)
-         │               (skipped when retrieval returns nothing)
-         └─ hybrid_search() (Module 2.1)
-   ▼
- {answer, sources}   (generate: LLM answer + sources · abstain: fixed message + [])
+ START → retrieve ◄──────────────────────┐  hybrid_search(search_query)
+           │                             │
+         evaluate                        │  LLM: is the context sufficient for the
+           │                             │  ORIGINAL question? (skipped if 0 docs)
+           ├─ sufficient ─► generate     │  existing LCEL chain, original question
+           │                  │          │
+           │               validate      │  1. structural [Source N] check (regex)
+           │                  │          │  2. LLM grounding check (only if 1 passes)
+           │        valid ─► END         │
+           │      invalid ─► abstain     │
+           ├─ docs found & retries left ─► rewrite ─┘  LLM: new search_query
+           │                                │
+           │                                └─ duplicate/empty ─► abstain
+           └─ otherwise ───────────────────────────────────────► abstain ─► END
 ```
 
 | Node | Reads | Returns (partial state update) |
 |---|---|---|
-| `retrieve` | `question` + `runtime.context.db` | `retrieved_documents` |
+| `retrieve` | `search_query`, `previous_queries` + `runtime.context.db` | `retrieved_documents` (replaced), `previous_queries` (+1), evaluation reset |
 | `evaluate` | `question`, `retrieved_documents` | `context_sufficient`, `evaluation_reason` |
-| `generate` | `question`, `retrieved_documents` | `answer`, `sources` |
-| `abstain` | `retrieved_documents` | `answer` (fixed), `sources=[]` |
+| `rewrite` | `question`, `search_query`, `evaluation_reason`, `previous_queries`, `retry_count` | new `search_query` + `retry_count + 1`, **or** `rewrite_exhausted=True` |
+| `generate` | `question`, `retrieved_documents` | candidate `answer`, all candidate `sources` |
+| `validate` | `answer`, `sources`, `question`, `retrieved_documents` | `citations_valid`, `citation_errors`, cited-only `sources` (original ids) |
+| `abstain` | diagnostics | fixed `answer`, `sources=[]` |
 
-- The graph is compiled once per process. The request's DB session is passed per call through LangGraph's runtime context and is never stored in graph state.
-- **Abstention vs. failure:** insufficient context, or no documents at all, returns HTTP 200 with *"The available documents do not contain sufficient information to answer your question."* Evaluator or OpenAI errors and malformed structured output return HTTP 500. They are never disguised as abstentions.
-- `RAG_MODE=baseline` runs the original deterministic pipeline (`run_rag_pipeline`) for comparisons. `EVALUATOR_MODEL` defaults to `LLM_MODEL`.
-- Each request makes one extra LLM call (the evaluator, ~1–2 s) whenever documents are retrieved. The evaluator can be wrong in both directions. Structured output guarantees the response *shape*, not that the judgment is correct.
+**Retry budget.** `MAX_RETRIEVAL_RETRIES` (default 2, range 0–5) is the number of extra retrievals, so a request makes at most R + 1. `retry_count` goes up only when a rewrite is accepted and scheduled. A rewrite that is empty, or that matches an earlier query once case and whitespace are ignored (`normalize_query`), ends the loop. Nothing is rewritten when retrieval returns zero documents, because that only happens when the corpus is empty. LangGraph's `recursion_limit` (3R + 10, above the longest valid path of 3R + 5 steps) is a backstop. Hitting it returns HTTP 500.
+
+**Same chunks on a retry.** If a rewritten query brings back exactly the same chunks as the previous attempt (order ignored), the evaluator is not called again. The earlier "insufficient" verdict stands, and the rewriter is told to try a substantially different query. This saves LLM calls and stops a second judgment of the same evidence from counting as a successful retry.
+
+**Citations.** The only valid syntax is `[Source N]`, where N is a positive integer. Anything that looks like a citation but isn't exactly that (`[Source 1, 2]`, `[Sources 1-3]`, `[Source 0]`, `[Source one]`, `[Source]`, `[source 1]`, an unclosed `[Source 2`) rejects the whole answer. Ordinary bracketed text such as `[source code]` or `[Sources and Methods]` contains no number, so it isn't treated as a citation. So do ids that don't exist. Invalid markers are never stripped out to let the rest through. The LLM grounding check runs only after the structural check passes. It rejects unsupported, uncited, contradicted or numerically wrong claims, and treats any inconsistent result as a failure. On success, only the sources the answer cites are returned, with their original ids. Neither check guarantees the answer is factually correct.
+
+**Outcomes (HTTP 200):**
+- **Grounded answer:** the answer plus the sources it cites.
+- **Insufficient evidence after retries:** *"The available documents do not contain sufficient information to answer your question."*
+- **Generator abstained:** the model returned the `INSUFFICIENT_CONTEXT` token. Surrounding quotes, markdown, punctuation and letter case are tolerated (`is_no_answer`), but the token inside a longer answer is not. You get the same message as above, and baseline mode never shows the raw token either.
+- **Answer failed validation:** *"I could not produce an answer that was adequately supported by the sources."*
+
+A rejected answer is never returned. Infrastructure, OpenAI or malformed-output failures return HTTP 500 and are never disguised as abstentions.
+
+**Request deadline.** `REQUEST_DEADLINE_SECONDS` (default 120) limits how long one agentic request can run. The deadline is checked before every retrieval or LLM step. Once it has passed, the request returns **HTTP 503** with `Retry-After`, and no further paid calls are made. A step that has already started can still run past the deadline, by at most one OpenAI call's own timeout (`OPENAI_TIMEOUT_SECONDS × (1 + OPENAI_MAX_RETRIES)`).
+
+**LLM call budget, R = 2, success on the last attempt:** 3 evaluations + 2 rewrites + 1 generation + 1 grounding check = **7 calls**. This excludes embedding calls, provider retries, and the local reranker. The rewriter, evaluator and grounding check use `EVALUATOR_MODEL`, which defaults to `LLM_MODEL`.
+
+**Design choices.**
+- Each retrieval *replaces* the previous documents instead of adding to them. This keeps the prompts small and source ids stable, but evidence split across two attempts is never combined.
+- A failed citation check abstains. There is no generation retry yet.
+- `RAG_MODE=baseline` runs the deterministic pipeline (`run_rag_pipeline`). It doesn't use the retry loop.
 
 ### Manual test (Swagger UI: http://localhost:8000/docs)
 
-1. `POST /documents/upload` with a PDF that covers knowledge distillation.
-2. `POST /query` with `{"question": "What is knowledge distillation?"}`. Expect an answer with `[Source n]` citations and a populated `sources` list.
-3. `POST /query` with `{"question": "What were Apple's quarterly earnings?"}`. Expect the abstention message and `"sources": []`.
-4. The empty-database and failure paths are covered by `tests/test_agent_api.py` (mocked, plus the isolated `ragdb_test` database), so your documents are never deleted.
+```bash
+docker compose up -d
+python scripts/init_db.py && python -m scripts.create_indexes
+python -m uvicorn app.main:app --reload
+```
 
-Server logs show the path each request took, e.g. `agent run_id=1a2b3c4d node=evaluate sufficient=False`, then `node=abstain cause=evaluator_insufficient`, then `finished outcome=abstained`. Question text and document content are never logged.
+1. `POST /documents/upload` with a machine-learning PDF.
+2. `{"question": "What is knowledge distillation?"}`. Expect a grounded answer that lists only the cited sources.
+3. `{"question": "How do companies make massive AI models smaller?"}`. This may trigger a rewrite. Whether it does depends on your corpus, so watch the logs for `node=rewrite accepted=True`.
+4. `{"question": "What were Apple's quarterly earnings?"}`. Expect up to R rewrites, then abstention.
+5. Set `MAX_RETRIEVAL_RETRIES=0` and restart. Insufficient context should now abstain right away.
+6. Invalid citations, unsupported claims, an empty database, and operational failures are covered by mocked tests (`tests/test_agent_graph.py`, `tests/test_agent_api.py`, `tests/test_retry_loop.py`). Your documents are never deleted.
+
+Logs show the path each request took, e.g. `node=retrieve attempt=2`, `node=rewrite accepted=True retry=1 retries_remaining=1`, `node=validate structural_valid=True semantic_valid=True`, `finished outcome=answered retrievals=2`. Questions, queries, answers and document text are never logged.
 
 ## Retrieval architecture (Module 2.1: hybrid search + reranking)
 
@@ -135,6 +169,6 @@ curl -X POST http://localhost:8000/query \
 pytest -v
 ```
 
-- Unit tests (`test_fusion`, `test_reranker`, `test_hybrid_search`, `test_api_query`, `test_agent_nodes`, `test_agent_graph`, `test_agent_api`) mock OpenAI and the cross-encoder. They make no paid calls and download no models.
+- Unit tests (`test_fusion`, `test_reranker`, `test_hybrid_search`, `test_api_query`, `test_agent_nodes`, `test_agent_graph`, `test_agent_api`, `test_query_rewriter`, `test_retry_loop`, `test_citation_validator`) mock OpenAI and the cross-encoder. They make no paid calls and download no models.
 - `test_agent_graph` executes the real compiled LangGraph workflow with only node-internal calls faked.
 - `test_keyword_search` and the upload test in `test_agent_api` run against real PostgreSQL in a separate `ragdb_test` database, which it creates automatically. It never touches `ragdb`. Set `TEST_DATABASE_URL` to use a different database. If PostgreSQL is unreachable, the module is skipped and the reason is printed.

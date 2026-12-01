@@ -14,7 +14,7 @@ from app.api.security import query_rate_limit, require_api_key
 
 from app.generation.pipeline import run_rag_pipeline
 
-from app.agents.graph import run_agentic_rag
+from app.agents.graph import RequestDeadlineExceeded, run_agentic_rag
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +67,22 @@ def query_documents(
             return run_rag_pipeline(question=question, db=db)
 
         return run_agentic_rag(question=question, db=db)
+
+    except RequestDeadlineExceeded:
+
+        # Out of time: an operational timeout, not an abstention.
+
+        logger.warning("Agentic request exceeded its deadline")
+
+        raise HTTPException(
+
+            status_code=503,
+
+            detail="The request took too long to process. Please try again.",
+
+            headers={"Retry-After": "5"}
+
+        )
 
     except Exception:
 

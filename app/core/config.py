@@ -56,8 +56,21 @@ class Settings(BaseSettings):
     #             evaluation comparisons.
     RAG_MODE: Literal["agentic", "baseline"] = "agentic"
 
-    # Model for the context-sufficiency evaluator. None -> LLM_MODEL.
+    # Model for agent judgments (context evaluation, query rewriting,
+    # citation grounding). None -> LLM_MODEL.
     EVALUATOR_MODEL: Optional[str] = None
+
+    # ---- Module 2.3: bounded retrieval recovery ----
+
+    # Additional retrieval attempts after the first one (0 disables query
+    # rewriting). Max total retrievals = MAX_RETRIEVAL_RETRIES + 1.
+    MAX_RETRIEVAL_RETRIES: int = Field(default=2, ge=0, le=5)
+
+    # Wall-clock budget for one agentic request. Checked before every graph
+    # step; when exceeded the request fails with HTTP 503. A step already
+    # in flight can overrun by at most one OpenAI call's own limit
+    # (OPENAI_TIMEOUT_SECONDS x (1 + OPENAI_MAX_RETRIES)).
+    REQUEST_DEADLINE_SECONDS: float = Field(default=120.0, gt=0)
 
     # ---- Production hardening ----
 

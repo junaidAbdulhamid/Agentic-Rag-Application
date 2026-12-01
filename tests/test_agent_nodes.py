@@ -94,15 +94,25 @@ def test_initial_state_is_fresh_each_call():
     second = initial_state("q2")
     assert first == {
         "question": "q1",
+        "search_query": "q1",
         "retrieved_documents": [],
         "context_sufficient": False,
         "evaluation_reason": None,
+        "retry_count": 0,
+        "previous_queries": [],
+        "rewrite_exhausted": False,
+        "last_chunk_ids": [],
+        "retrieval_unchanged": False,
         "answer": "",
         "sources": [],
+        "citations_valid": False,
+        "citation_errors": [],
+        "generation_abstained": False,
     }
-    first["retrieved_documents"].append("x")
-    first["sources"].append("y")
-    assert second["retrieved_documents"] == [] and second["sources"] == []
+    for key in ("retrieved_documents", "previous_queries", "sources",
+                "citation_errors", "last_chunk_ids"):
+        first[key].append("x")
+        assert second[key] == []
 
 
 # ---------------------------------------------------------------- context helpers
@@ -159,19 +169,32 @@ def test_retrieve_node_calls_hybrid_search(monkeypatch):
 
     monkeypatch.setattr(nodes, "hybrid_search", fake_hybrid_search)
     db = object()
-    state = state_with()
+    state = state_with(search_query="rewritten search query",
+                       previous_queries=["What is knowledge distillation?"],
+                       context_sufficient=True, evaluation_reason="old")
     before = copy.deepcopy(state)
 
     update = retrieve_node(state, db)
 
-    assert calls == [("What is knowledge distillation?", db)]
-    assert update == {"retrieved_documents": results}
-    assert state == before  # input state not mutated
+    # Retrieval uses the CURRENT search query, not the question.
+    assert calls == [("rewritten search query", db)]
+    assert update == {
+        "retrieved_documents": results,
+        "previous_queries": ["What is knowledge distillation?",
+                             "rewritten search query"],
+        "last_chunk_ids": [1, 2],
+        "retrieval_unchanged": False,
+        "context_sufficient": False,   # reset for the new documents
+        "evaluation_reason": None,
+    }
+    assert state == before  # input state (and its lists) not mutated
 
 
 def test_retrieve_node_empty_results(monkeypatch):
     monkeypatch.setattr(nodes, "hybrid_search", lambda query, db: [])
-    assert retrieve_node(state_with(), object()) == {"retrieved_documents": []}
+    update = retrieve_node(state_with(), object())
+    assert update["retrieved_documents"] == []
+    assert update["previous_queries"] == ["What is knowledge distillation?"]
 
 
 def test_retrieve_node_propagates_failures(monkeypatch):

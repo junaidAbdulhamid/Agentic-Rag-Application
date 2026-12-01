@@ -12,6 +12,8 @@ from app.generation.llm import generate_answer
 
 from app.generation.context import format_context, format_sources
 
+from app.generation.prompts import is_no_answer
+
 def run_rag_pipeline(
 
     question: str,
@@ -58,6 +60,19 @@ def run_rag_pipeline(
         context=context
 
     )
+
+    # The model signals "cannot answer from this context" with an exact
+    # token; never show the raw token to users.
+
+    if is_no_answer(answer):
+
+        return {
+
+            "answer": "No relevant documents are available.",
+
+            "sources": []
+
+        }
 
     # Step 5: Format sources (source_id matches the [Source n] labels)
 
