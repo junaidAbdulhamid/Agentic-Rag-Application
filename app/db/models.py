@@ -34,6 +34,10 @@ class Document(Base):
 
     filename = Column(String, nullable=False)
 
+    # SHA-256 of the uploaded bytes, used to detect re-uploads. Unique
+    # index uq_documents_content_hash is created by app/db/schema.py.
+    content_hash = Column(String(64), nullable=True)
+
     created_at = Column(
 
         DateTime(timezone=True),

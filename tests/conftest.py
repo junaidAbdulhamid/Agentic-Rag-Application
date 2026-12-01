@@ -10,6 +10,10 @@ sys.path.insert(0, str(ROOT))
 # with the real key. (Tests mock every OpenAI-backed function anyway.)
 os.environ["OPENAI_API_KEY"] = "sk-test-dummy-key"
 
+# Auth is off by default in tests (enabled explicitly where tested), even
+# if the developer's .env sets API_KEY.
+os.environ["API_KEY"] = ""
+
 # Settings also require DATABASE_URL; fall back to the docker-compose
 # defaults if neither the environment nor .env provides one.
 if "DATABASE_URL" not in os.environ and not (ROOT / ".env").exists():
@@ -43,7 +47,7 @@ def _test_url():
 @pytest.fixture(scope="session")
 def engine():
     from app.core.config import get_settings
-    from app.db.models import Base
+    from app.db.schema import ensure_schema
 
     url = _test_url()
     if url.database == make_url(get_settings().DATABASE_URL).database:
@@ -64,9 +68,7 @@ def engine():
         pytest.skip(f"PostgreSQL unavailable for integration tests: {error}")
 
     test_engine = create_engine(url)
-    with test_engine.begin() as conn:
-        conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
-    Base.metadata.create_all(test_engine)
+    ensure_schema(test_engine)  # same path as scripts/init_db.py
     yield test_engine
     test_engine.dispose()
 
@@ -80,3 +82,15 @@ def db(engine):
     session = sessionmaker(bind=engine)()
     yield session
     session.close()
+
+
+@pytest.fixture(autouse=True)
+def _reset_rate_limits():
+    """Each test starts with empty rate-limit windows."""
+    from app.api.security import query_rate_limit, upload_rate_limit
+
+    query_rate_limit.reset()
+    upload_rate_limit.reset()
+    yield
+    query_rate_limit.reset()
+    upload_rate_limit.reset()

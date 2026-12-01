@@ -10,6 +10,8 @@ from app.api.schemas.query import QueryRequest, QueryResponse
 
 from app.core.config import get_settings
 
+from app.api.security import query_rate_limit, require_api_key
+
 from app.generation.pipeline import run_rag_pipeline
 
 from app.agents.graph import run_agentic_rag
@@ -24,7 +26,15 @@ router = APIRouter(
 
 )
 
-@router.post("", response_model=QueryResponse)
+@router.post(
+
+    "",
+
+    response_model=QueryResponse,
+
+    dependencies=[Depends(require_api_key), Depends(query_rate_limit)]
+
+)
 
 def query_documents(
 

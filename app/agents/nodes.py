@@ -93,7 +93,9 @@ def get_evaluation_chain() -> Runnable:
         evaluator_llm = ChatOpenAI(
             model=model_name,
             api_key=SecretStr(settings.OPENAI_API_KEY),
-            temperature=0
+            temperature=0,
+            timeout=settings.OPENAI_TIMEOUT_SECONDS,
+            max_retries=settings.OPENAI_MAX_RETRIES
         )
 
     return CONTEXT_EVALUATION_PROMPT | evaluator_llm.with_structured_output(

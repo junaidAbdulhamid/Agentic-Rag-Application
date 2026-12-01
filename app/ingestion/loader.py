@@ -1,31 +1,44 @@
 from io import BytesIO
 
 from pypdf import PdfReader
+from pypdf.errors import PyPdfError
+
 
 def load_pdf(file_content: bytes) -> list[dict]:
 
-    reader = PdfReader(BytesIO(file_content))
+    try:
 
-    pages = []
+        reader = PdfReader(BytesIO(file_content))
 
-    for page_number, page in enumerate(
+        pages = []
 
-        reader.pages,
+        for page_number, page in enumerate(
 
-        start=1
+            reader.pages,
 
-    ):
+            start=1
 
-        text = page.extract_text() or ""
+        ):
 
-        if text.strip():
+            text = page.extract_text() or ""
 
-            pages.append({
+            # PostgreSQL text columns cannot store NUL bytes, which some
+            # PDFs produce during extraction.
+            text = text.replace("\x00", "")
 
-                "page_number": page_number,
+            if text.strip():
 
-                "content": text
+                pages.append({
 
-            })
+                    "page_number": page_number,
+
+                    "content": text
+
+                })
+
+    except PyPdfError as error:
+
+        # Malformed/corrupt PDF: a client error, not a server failure.
+        raise ValueError("Unreadable PDF file.") from error
 
     return pages

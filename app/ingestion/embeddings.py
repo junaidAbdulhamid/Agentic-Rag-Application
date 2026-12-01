@@ -11,7 +11,12 @@ embedding_model = OpenAIEmbeddings(
 
     dimensions=settings.EMBEDDING_DIMENSIONS,
 
-    api_key=SecretStr(settings.OPENAI_API_KEY)
+    api_key=SecretStr(settings.OPENAI_API_KEY),
+
+    # Bound how long a slow/hung OpenAI call can hold a request worker.
+    timeout=settings.OPENAI_TIMEOUT_SECONDS,
+
+    max_retries=settings.OPENAI_MAX_RETRIES
 
 )
 

@@ -18,6 +18,8 @@ from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 
+from app.api.security import require_api_key, upload_rate_limit
+
 from app.ingestion.pipeline import ingest_document
 
 from app.api.schemas.document import DocumentUploadResponse
@@ -38,7 +40,9 @@ MAX_FILE_SIZE = 10 * 1024 * 1024
 
     "/upload",
 
-    response_model=DocumentUploadResponse
+    response_model=DocumentUploadResponse,
+
+    dependencies=[Depends(require_api_key), Depends(upload_rate_limit)]
 
 )
 
@@ -50,7 +54,9 @@ def upload_document(
 
 ):
 
-    filename = file.filename or ""
+    # NUL bytes cannot be stored in PostgreSQL text columns.
+
+    filename = (file.filename or "").replace("\x00", "")
 
     if not filename.lower().endswith(".pdf"):
 

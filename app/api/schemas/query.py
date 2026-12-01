@@ -1,6 +1,6 @@
 from typing import Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 class QueryRequest(BaseModel):
 
@@ -11,6 +11,18 @@ class QueryRequest(BaseModel):
         max_length=2000
 
     )
+
+    @field_validator("question")
+    @classmethod
+    def reject_nul_bytes(cls, value: str) -> str:
+
+        # PostgreSQL text parameters cannot contain NUL bytes.
+
+        if "\x00" in value:
+
+            raise ValueError("Question must not contain NUL characters.")
+
+        return value
 
 class Source(BaseModel):
 

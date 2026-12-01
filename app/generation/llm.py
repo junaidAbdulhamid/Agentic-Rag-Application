@@ -15,7 +15,12 @@ llm = ChatOpenAI(
 
     api_key=SecretStr(settings.OPENAI_API_KEY),
 
-    temperature=0
+    temperature=0,
+
+    # Bound how long a slow/hung OpenAI call can hold a request worker.
+    timeout=settings.OPENAI_TIMEOUT_SECONDS,
+
+    max_retries=settings.OPENAI_MAX_RETRIES
 
 )
 

@@ -88,6 +88,25 @@ All of these must be positive integers. Startup fails otherwise.
 - **Scores are ranking signals, not confidence.** `similarity` is 1 − cosine distance. `keyword_score` is PostgreSQL's `ts_rank_cd` cover-density rank, which is not BM25. `rrf_score` is a rank-fusion sum. `rerank_score` is an uncalibrated cross-encoder logit. None of these are probabilities. `similarity` or `keyword_score` is `null` when only one retriever found the chunk.
 - Hybrid retrieval has not been evaluated against the semantic baseline yet. Don't assume it's better without measuring.
 
+## Production hardening
+
+| Concern | Behaviour | Settings |
+|---|---|---|
+| Auth | `/query` and `/documents/upload` require an `X-API-Key` header when `API_KEY` is set (constant-time compare). `/`, `/health` and `/docs` stay public. With no key set, a warning is logged at startup. | `API_KEY` |
+| Rate limits | Per-client sliding window. Over the limit you get 429 with `Retry-After`. In-memory and per process, keyed by client IP, so use a shared store (e.g. Redis) behind multiple replicas or a proxy. | `RATE_LIMIT_QUERY_PER_MINUTE`, `RATE_LIMIT_UPLOAD_PER_MINUTE` |
+| Upload cost cap | Documents over the chunk limit are rejected with 422 *before* any embedding call | `MAX_CHUNKS_PER_DOCUMENT` |
+| Duplicate uploads | Identical bytes (SHA-256) return the existing document with `"status": "duplicate"` and make no embedding calls. A unique index handles concurrent uploads. | — |
+| OpenAI timeouts | Chat and embedding calls time out and retry within bounds | `OPENAI_TIMEOUT_SECONDS`, `OPENAI_MAX_RETRIES` |
+| Bad input | A NUL byte in a question returns 422. NUL bytes in extracted PDF text or filenames are stripped. Corrupt PDFs return 422 "Unreadable PDF file." | — |
+| Logging | App loggers write timestamped logs to stderr at `LOG_LEVEL`. Third-party libraries log at WARNING. | `LOG_LEVEL` |
+
+```bash
+curl -X POST http://localhost:8000/query -H "X-API-Key: $API_KEY" \
+  -H "Content-Type: application/json" -d '{"question": "What is knowledge distillation?"}'
+```
+
+In Swagger UI, add the header in each request's **X-API-Key** field.
+
 ## Local setup
 
 ```bash
@@ -96,7 +115,7 @@ pip install -r requirements.txt
 cp .env.example .env                                   # then fill in values
 
 docker compose up -d                                   # Postgres 16 + pgvector
-python scripts/init_db.py                              # create tables
+python scripts/init_db.py                              # pgvector + tables + additive migrations (idempotent)
 python -m scripts.create_indexes                       # HNSW + GIN indexes (idempotent)
 
 uvicorn app.main:app --reload

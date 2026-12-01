@@ -1,7 +1,7 @@
 from functools import lru_cache
 from typing import Literal, Optional
 
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
@@ -58,6 +58,27 @@ class Settings(BaseSettings):
 
     # Model for the context-sufficiency evaluator. None -> LLM_MODEL.
     EVALUATOR_MODEL: Optional[str] = None
+
+    # ---- Production hardening ----
+
+    # Shared secret for X-API-Key. Unset/empty disables auth (local dev
+    # only); the app logs a warning at startup when auth is disabled.
+    API_KEY: Optional[SecretStr] = None
+
+    # Per-client requests per minute (0 disables the limit). In-memory,
+    # per process: use a shared store (e.g. Redis) when running replicas.
+    RATE_LIMIT_QUERY_PER_MINUTE: int = Field(default=30, ge=0)
+    RATE_LIMIT_UPLOAD_PER_MINUTE: int = Field(default=5, ge=0)
+
+    # Upper bound on chunks (and therefore embedding cost) per upload.
+    MAX_CHUNKS_PER_DOCUMENT: int = Field(default=2000, gt=0)
+
+    # OpenAI client limits (chat + embeddings).
+    OPENAI_TIMEOUT_SECONDS: float = Field(default=30.0, gt=0)
+    OPENAI_MAX_RETRIES: int = Field(default=2, ge=0)
+
+    # Level for this application's loggers ("app.*", "scripts.*").
+    LOG_LEVEL: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
     model_config = SettingsConfigDict(
 
