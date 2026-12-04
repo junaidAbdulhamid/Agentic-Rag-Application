@@ -32,6 +32,7 @@ def get_agent_llm():
     timeout/retry settings come from one place.
     """
     from app.core.config import get_settings
+    from app.generation.llm import create_chat_model
     from app.generation.llm import llm as generation_llm
 
     settings = get_settings()
@@ -40,16 +41,7 @@ def get_agent_llm():
     if model_name == settings.LLM_MODEL:
         return generation_llm
 
-    from langchain_openai import ChatOpenAI
-    from pydantic import SecretStr
-
-    return ChatOpenAI(
-        model=model_name,
-        api_key=SecretStr(settings.OPENAI_API_KEY),
-        temperature=0,
-        timeout=settings.OPENAI_TIMEOUT_SECONDS,
-        max_retries=settings.OPENAI_MAX_RETRIES
-    )
+    return create_chat_model(model_name)
 
 
 def build_structured_chain(

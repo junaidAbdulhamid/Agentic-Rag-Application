@@ -1,0 +1,14 @@
+Kestrel K-200 Firmware Release Notes (fictional, evaluation corpus)
+
+Firmware 3.2 - released 14 March 2025
+
+- Raised the unloaded maximum travel speed to 2.4 m/s. Previous firmware limited travel speed to 2.0 m/s.
+- Added automatic recovery for error E-2209: the robot now attempts to re-localize by itself for up to 60 seconds before asking for an operator.
+- Improved obstacle classification for transparent stretch wrap.
+Firmware 3.3 - released 2 September 2025
+
+- Changed the low-battery return threshold from 15 percent to 18 percent to reduce deep discharge of the battery.
+- Added a dock bank load limit so the fleet manager never schedules more robots on a bank than its supply allows.
+- Fixed a bug where the warning field did not shrink correctly when reversing.
+
+Known issue in 3.3: after a firmware update the first mission may start up to 90 seconds late while the map cache is rebuilt.

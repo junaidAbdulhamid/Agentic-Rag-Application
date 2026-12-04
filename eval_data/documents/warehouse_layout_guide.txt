@@ -1,0 +1,18 @@
+Halvorsen Warehouse Layout Guide for Kestrel Fleets (fictional, evaluation corpus)
+
+1. Zones
+
+The facility map divides the floor into storage aisles, staging lanes, pedestrian crossings, and dock areas. In pedestrian crossings the fleet manager caps robot speed at 1.0 m/s regardless of load, and robots sound a two-tone chime while crossing.
+
+Staging lanes are marked with yellow floor tape and must be kept at least 1.5 m wide so that two robots can pass each other with pallets.
+
+2. QR floor anchors
+
+QR floor anchors are placed every 15 m along each main aisle and at every aisle intersection. Anchors must be replaced if more than a quarter of the printed code is worn away, because worn anchors slow down localization.
+3. Dock banks
+
+Each dock bank provides six physical charging positions along the outer wall of the dock area. Dock banks are numbered from the north wall, and each bank has its own isolator switch that a technician must lock out before any electrical work.
+
+4. Lighting and floors
+
+The ceiling-facing camera needs at least 150 lux of lighting to read anchors reliably. Floors must be swept daily; loose stretch wrap is the most common cause of wheel jams.

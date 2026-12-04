@@ -1,0 +1,31 @@
+Kestrel K-200 Autonomous Pallet Mover - Operator Manual
+Halvorsen Robotics (fictional company used for evaluation purposes)
+Document revision C
+
+1. Overview
+
+The Kestrel K-200 is an autonomous mobile robot that moves standard pallets between storage aisles, staging lanes, and loading docks. It navigates with two safety-rated lidar scanners and a ceiling-facing camera that reads QR floor anchors.
+
+2. Specifications
+
+The K-200 has a rated payload of 1,150 kg on a standard 1200 x 1000 mm pallet. Loads above the rated payload trigger an overload fault and the robot will not lift.
+
+The robot has a top speed of 2.4 m/s when travelling unloaded on a flat floor. When carrying a load above 600 kg the speed is limited to 1.6 m/s.
+
+Power comes from a 48 V lithium iron phosphate (LFP) battery with a capacity of 210 Ah. A fully charged battery provides approximately 9.5 hours of runtime in a typical two-shift warehouse. Fast charging takes the battery from 0 to 80 percent in 55 minutes.
+3. Safety
+
+The front lidar defines two fields. The protective field extends 1.2 m in front of the robot at full speed; any object inside it causes an immediate controlled stop. The warning field extends 3.0 m and causes the robot to slow down to 0.5 m/s.
+
+The K-200 must not be operated on ramps steeper than 6 percent grade. On ramps it always travels with the forks facing uphill.
+
+Pressing either red emergency stop button removes power from the drive motors. After an emergency stop the robot can only be restarted by an operator using the key switch on the rear panel; it never restarts on its own.
+4. Error codes
+
+E-4127 Lidar window contamination. Dust or film on the front lidar window is reducing detection range. Clean the lidar window with the supplied microfiber cloth and isopropyl wipe, then clear the fault from the operator panel.
+
+E-5310 Drive motor overtemperature. A drive motor exceeded its thermal limit, usually after continuous operation on a ramp. Park the robot and let the motors cool for at least 20 minutes before resuming operation.
+
+E-2209 Localization lost. The robot cannot match its position to the facility map. Drive the robot manually to the nearest QR floor anchor and use the re-home command to restore localization.
+
+E-0815 Overload. The measured load exceeds the rated payload. Remove weight from the pallet before retrying the lift.

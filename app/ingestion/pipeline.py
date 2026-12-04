@@ -39,6 +39,29 @@ def ingest_document(
 
     pages = load_pdf(file_content)
 
+    return store_pages(filename, content_hash, pages, db)
+
+
+def store_pages(
+
+    filename: str,
+
+    content_hash: str,
+
+    pages: list[dict],
+
+    db: Session
+
+) -> dict:
+
+    """Chunk, embed, and persist already-extracted pages.
+
+    Shared by PDF uploads (ingest_document) and the offline evaluation
+    corpus loader (app/evaluation/datasets.py), so both use the same
+    chunking, size limit, embedding model, and storage path. The caller is
+    responsible for the duplicate-hash check.
+    """
+
     if not pages:
 
         raise ValueError("No extractable text found.")

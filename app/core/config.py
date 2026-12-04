@@ -90,6 +90,16 @@ class Settings(BaseSettings):
     OPENAI_TIMEOUT_SECONDS: float = Field(default=30.0, gt=0)
     OPENAI_MAX_RETRIES: int = Field(default=2, ge=0)
 
+    # ---- Module 3.1: offline evaluation (never used by request handling) ----
+
+    # Isolated evaluation database. None -> DATABASE_URL with the database
+    # name replaced by "ragdb_eval". Must differ from the application DB.
+    EVAL_DATABASE_URL: Optional[str] = None
+
+    # Model for offline LLM judges. None -> LLM_MODEL (note: a judge from the
+    # same model family as the generator may favour its own answers).
+    EVAL_JUDGE_MODEL: Optional[str] = None
+
     # Level for this application's loggers ("app.*", "scripts.*").
     LOG_LEVEL: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 

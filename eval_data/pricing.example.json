@@ -1,0 +1,6 @@
+{
+  "_comment": "USD per 1M tokens. Example values only: verify against current OpenAI pricing before trusting cost estimates. Model names match by exact name or longest prefix.",
+  "models": {
+    "gpt-4.1-mini": {"input_per_million": 0.40, "output_per_million": 1.60}
+  }
+}

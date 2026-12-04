@@ -48,8 +48,9 @@ passed. Abstention (no I/O) is never blocked.
 import logging
 import time
 import uuid
+from dataclasses import dataclass, field
 from functools import lru_cache
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
@@ -178,8 +179,34 @@ def get_agent_graph():
     return build_graph()
 
 
-def run_agentic_rag(question: str, db: Session) -> Dict[str, Any]:
-    """Execute the agentic workflow and return the public response."""
+@dataclass
+class AgentRun:
+    """Internal result of one graph execution (never returned by the API).
+
+    steps is filled only when tracing: one entry per executed node, in
+    order, holding the node's partial state update. Offline evaluation uses
+    it to recover per-attempt retrievals, evaluator decisions, and
+    generated-but-rejected answers that the final state overwrites.
+    """
+
+    run_id: str
+    final_state: AgentState
+    latency_ms: float
+    steps: List[Dict[str, Any]] = field(default_factory=list)
+
+
+def execute_agentic_rag(
+    question: str,
+    db: Session,
+    trace: bool = False
+) -> AgentRun:
+    """Execute the workflow once; optionally record per-node updates.
+
+    trace=False uses graph.invoke (production path). trace=True uses
+    graph.stream(stream_mode=["updates", "values"]), which runs the same
+    compiled graph with the same routing, budget, deadline, and
+    request-scoped context, and additionally yields each node's update.
+    """
     run_id = uuid.uuid4().hex[:8]
     start = time.perf_counter()
     settings = get_settings()
@@ -191,12 +218,38 @@ def run_agentic_rag(question: str, db: Session) -> Dict[str, Any]:
         run_id, len(question), max_retries
     )
 
+    config = {"recursion_limit": recursion_limit_for(max_retries)}
+    context = AgentContext(db=db, run_id=run_id, deadline=deadline)
+    steps: List[Dict[str, Any]] = []
+
     try:
-        final_state = get_agent_graph().invoke(
-            initial_state(question),
-            config={"recursion_limit": recursion_limit_for(max_retries)},
-            context=AgentContext(db=db, run_id=run_id, deadline=deadline)
-        )
+        if trace:
+            final_state = None
+            for mode, chunk in get_agent_graph().stream(
+                initial_state(question),
+                config=config,
+                context=context,
+                stream_mode=["updates", "values"]
+            ):
+                if mode == "updates":
+                    for node, update in chunk.items():
+                        steps.append({
+                            "node": node,
+                            "update": update or {},
+                            "elapsed_ms": round(
+                                (time.perf_counter() - start) * 1000, 1
+                            ),
+                        })
+                else:
+                    final_state = chunk
+            if final_state is None:  # pragma: no cover - defensive
+                raise RuntimeError("Graph produced no final state.")
+        else:
+            final_state = get_agent_graph().invoke(
+                initial_state(question),
+                config=config,
+                context=context
+            )
     except RequestDeadlineExceeded:
         # Expected operational timeout: already logged by _check_deadline;
         # no traceback needed.
@@ -214,6 +267,7 @@ def run_agentic_rag(question: str, db: Session) -> Dict[str, Any]:
         )
         raise
 
+    latency_ms = round((time.perf_counter() - start) * 1000, 1)
     outcome = "answered" if final_state["citations_valid"] is True \
         else "abstained"
 
@@ -221,9 +275,18 @@ def run_agentic_rag(question: str, db: Session) -> Dict[str, Any]:
         "agent run_id=%s finished outcome=%s retrievals=%d sources=%d "
         "latency_ms=%s",
         run_id, outcome, len(final_state["previous_queries"]),
-        len(final_state["sources"]),
-        round((time.perf_counter() - start) * 1000, 1)
+        len(final_state["sources"]), latency_ms
     )
+
+    return AgentRun(
+        run_id=run_id, final_state=final_state, latency_ms=latency_ms,
+        steps=steps
+    )
+
+
+def run_agentic_rag(question: str, db: Session) -> Dict[str, Any]:
+    """Execute the agentic workflow and return the public response."""
+    final_state = execute_agentic_rag(question, db).final_state
 
     # Only the public contract; internal fields stay inside the graph.
     return {
